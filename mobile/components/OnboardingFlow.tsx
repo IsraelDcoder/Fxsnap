@@ -15,7 +15,6 @@ import {
 import { SafeAreaView, useSafeAreaInsets } from 'react-native-safe-area-context';
 import { Feather } from '@expo/vector-icons';
 import { LinearGradient } from 'expo-linear-gradient';
-import { useVideoPlayer, VideoView } from 'expo-video';
 import * as Haptics from 'expo-haptics';
 import { router } from 'expo-router';
 import Animated, {
@@ -31,6 +30,7 @@ import Animated, {
 } from 'react-native-reanimated';
 import { AnimatedTouchableOpacity as TouchableOpacity } from '@/components/AnimatedTouchableOpacity';
 import { FXSnapMascot } from '@/components/FXSnapMascot';
+import OnboardingDemoVideo from '@/components/OnboardingDemoVideo';
 import { OnboardingProgressRing } from '@/components/OnboardingProgressRing';
 import { useColors } from '@/hooks/useColors';
 import { trackEvent } from '@/services/telemetry';
@@ -701,7 +701,64 @@ export default function OnboardingFlow() {
           showsVerticalScrollIndicator={false}
           keyboardShouldPersistTaps="handled"
         >
-          {step === 1 ? (
+          {step === 2 && showPushNotificationPrompt ? (
+            <View style={styles.notificationScreen}>
+              <View style={[styles.notificationHero, { backgroundColor: `${colors.buy}14`, borderColor: `${colors.buy}30` }]}>
+                <Feather name="bell" size={34} color={colors.buy} />
+                <View style={[styles.notificationHeroDot, { backgroundColor: colors.buy, borderColor: colors.background }]} />
+              </View>
+              <Animated.Text
+                accessibilityRole="header"
+                entering={reduceMotion ? undefined : FadeInUp.delay(115).duration(340)}
+                style={[styles.notificationScreenTitle, { color: colors.text }]}
+              >
+                Stay on top of the market
+              </Animated.Text>
+              <Text style={[styles.notificationScreenBody, { color: colors.textSecondary }]}>
+                Get your Daily Brief, Community activity, and important FXSnap updates. Choose when to allow notifications.
+              </Text>
+              <View style={[styles.notificationPreview, { backgroundColor: colors.card, borderColor: colors.cardBorder }]}>
+                <View style={[styles.notificationPreviewIcon, { backgroundColor: `${colors.buy}18` }]}>
+                  <Feather name="activity" size={17} color={colors.buy} />
+                </View>
+                <View style={styles.notificationPreviewCopy}>
+                  <View style={styles.notificationPreviewMeta}>
+                    <Text style={[styles.notificationPreviewApp, { color: colors.text }]}>FXSNAP</Text>
+                    <Text style={[styles.notificationPreviewTime, { color: colors.textMuted }]}>NOW</Text>
+                  </View>
+                  <Text style={[styles.notificationPreviewTitle, { color: colors.text }]}>Your Daily Brief is ready</Text>
+                  <Text style={[styles.notificationPreviewBody, { color: colors.textSecondary }]}>
+                    Open FXSnap to see today’s market update.
+                  </Text>
+                </View>
+              </View>
+              <TouchableOpacity
+                disabled={notificationBusy || transitioning}
+                onPress={() => void enablePushNotifications()}
+                style={[styles.notificationPrimaryButton, { backgroundColor: colors.primary }]}
+                accessibilityRole="button"
+                accessibilityLabel="Enable notifications and continue"
+                accessibilityState={{ disabled: notificationBusy || transitioning }}
+              >
+                {notificationBusy ? <ActivityIndicator size="small" color={colors.primaryForeground} /> : null}
+                <Text style={[styles.notificationPrimaryText, { color: colors.primaryForeground }]}>
+                  {notificationBusy ? 'Setting up…' : 'Enable notifications'}
+                </Text>
+              </TouchableOpacity>
+              <TouchableOpacity
+                disabled={notificationBusy || transitioning}
+                onPress={() => void skipPushNotifications()}
+                style={styles.notificationSecondaryButton}
+                accessibilityRole="button"
+                accessibilityLabel="Continue without notifications"
+              >
+                <Text style={[styles.notificationSecondaryText, { color: colors.textSecondary }]}>Not now</Text>
+              </TouchableOpacity>
+              <Text style={[styles.notificationDisclaimer, { color: colors.textMuted }]}>
+                Notifications are optional. You can change this anytime in Settings.
+              </Text>
+            </View>
+          ) : step === 1 ? (
             <>
               <Animated.Text
                 accessibilityRole="header"
@@ -717,7 +774,7 @@ export default function OnboardingFlow() {
             </>
           ) : null}
 
-          {step === 2 ? (
+          {step === 2 && !showPushNotificationPrompt ? (
             <>
               <Animated.Text
                 accessibilityRole="header"
@@ -729,40 +786,6 @@ export default function OnboardingFlow() {
               <Text style={[styles.insightDemoBody, { color: colors.textSecondary }]}>
                 See chart context, potential levels, and reasoning in one view.
               </Text>
-              {showPushNotificationPrompt ? (
-                <View style={[styles.notificationCard, { backgroundColor: colors.card, borderColor: colors.cardBorder }]}>
-                  <Feather name="bell" size={19} color={colors.buy} />
-                  <View style={styles.notificationCopy}>
-                    <Text style={[styles.notificationTitle, { color: colors.text }]}>Stay in the loop</Text>
-                    <Text style={[styles.notificationBody, { color: colors.textSecondary }]}>
-                      Get Daily Brief and app updates. Optional.
-                    </Text>
-                    <View style={styles.notificationActions}>
-                      <TouchableOpacity
-                        disabled={notificationBusy || transitioning}
-                        onPress={() => void enablePushNotifications()}
-                        style={[styles.notificationButton, { backgroundColor: colors.surface }]}
-                        accessibilityRole="button"
-                        accessibilityLabel="Enable notifications and continue"
-                      >
-                        {notificationBusy ? <ActivityIndicator size="small" color={colors.buy} /> : null}
-                        <Text style={[styles.notificationButtonText, { color: colors.buy }]}>
-                          {notificationBusy ? 'Continuing…' : 'Enable & continue'}
-                        </Text>
-                      </TouchableOpacity>
-                      <TouchableOpacity
-                        disabled={notificationBusy || transitioning}
-                        onPress={() => void skipPushNotifications()}
-                        style={styles.notificationSkip}
-                        accessibilityRole="button"
-                        accessibilityLabel="Not now, continue without notifications"
-                      >
-                        <Text style={[styles.notificationButtonText, { color: colors.textSecondary }]}>Not now</Text>
-                      </TouchableOpacity>
-                    </View>
-                  </View>
-                </View>
-              ) : null}
               <AnalysisInsightPreview maxHeight={Math.min(windowHeight * 0.42, 360)} />
             </>
           ) : null}
@@ -776,101 +799,50 @@ export default function OnboardingFlow() {
         </ScrollView>
       </Animated.View>
 
-      <View
-        style={[
-          styles.footer,
-          step === 1 && styles.demoFooter,
-          { paddingBottom: Math.max(insets.bottom, 12) + 12 },
-        ]}
-      >
-        {step === 1 ? (
-          <View style={styles.demoNavigation}>
-            <TouchableOpacity
-              onPress={handleBack}
-              disabled={transitioning}
-              style={[styles.demoNavigationButton, { backgroundColor: colors.card, borderColor: colors.cardBorder }]}
-              accessibilityRole="button"
-              accessibilityLabel="Go to previous onboarding screen"
-            >
-              <Feather name="arrow-left" size={20} color={colors.text} />
-            </TouchableOpacity>
-            <Text style={[styles.demoNavigationHint, { color: colors.textSecondary }]}>Swipe to navigate</Text>
-            <TouchableOpacity
-              onPress={() => void moveTo(2)}
-              disabled={transitioning}
-              style={[styles.demoNavigationButton, { backgroundColor: colors.primary, borderColor: colors.primary }]}
-              accessibilityRole="button"
-              accessibilityLabel="Continue to the next onboarding screen"
-            >
-              <Feather name="arrow-right" size={20} color={colors.primaryForeground} />
-            </TouchableOpacity>
-          </View>
-        ) : null}
-        {step === 2 ? (
-          <PrimaryButton
-            label={cta.label}
-            onPress={() => { trackCtaTap(); void continueToPaywall(); }}
-            disabled={transitioning || notificationBusy}
-            loading={transitioning || notificationBusy}
-          />
-        ) : null}
-      </View>
+      {!showPushNotificationPrompt ? (
+        <View
+          style={[
+            styles.footer,
+            step === 1 && styles.demoFooter,
+            { paddingBottom: Math.max(insets.bottom, 12) + 12 },
+          ]}
+        >
+          {step === 1 ? (
+            <View style={styles.demoNavigation}>
+              <TouchableOpacity
+                onPress={handleBack}
+                disabled={transitioning}
+                style={[styles.demoNavigationButton, { backgroundColor: colors.card, borderColor: colors.cardBorder }]}
+                accessibilityRole="button"
+                accessibilityLabel="Go to previous onboarding screen"
+              >
+                <Feather name="arrow-left" size={20} color={colors.text} />
+              </TouchableOpacity>
+              <Text style={[styles.demoNavigationHint, { color: colors.textSecondary }]}>Swipe to navigate</Text>
+              <TouchableOpacity
+                onPress={() => void moveTo(2)}
+                disabled={transitioning}
+                style={[styles.demoNavigationButton, { backgroundColor: colors.primary, borderColor: colors.primary }]}
+                accessibilityRole="button"
+                accessibilityLabel="Continue to the next onboarding screen"
+              >
+                <Feather name="arrow-right" size={20} color={colors.primaryForeground} />
+              </TouchableOpacity>
+            </View>
+          ) : null}
+          {step === 2 ? (
+            <PrimaryButton
+              label={cta.label}
+              onPress={() => { trackCtaTap(); void continueToPaywall(); }}
+              disabled={transitioning || notificationBusy}
+              loading={transitioning || notificationBusy}
+            />
+          ) : null}
+        </View>
+      ) : null}
         </>
       )}
     </SafeAreaView>
-  );
-}
-
-function OnboardingDemoVideo({
-  maxHeight,
-  errorColor,
-}: {
-  maxHeight: number;
-  errorColor: string;
-}) {
-  const { width: windowWidth } = useWindowDimensions();
-  const player = useVideoPlayer(require('../assets/videos/fxsnap-demo.mov'), (videoPlayer) => {
-    videoPlayer.muted = true;
-    videoPlayer.loop = true;
-  });
-  const [playbackError, setPlaybackError] = useState('');
-
-  useEffect(() => {
-    const playWhenReady = () => {
-      if (player.status === 'readyToPlay') player.play();
-    };
-    const subscription = player.addListener('statusChange', ({ status, error }) => {
-      if (status === 'readyToPlay') {
-        player.play();
-        setPlaybackError('');
-        return;
-      }
-      if (status === 'error') {
-        setPlaybackError(error?.message ?? 'The demo video could not be played on this device.');
-      }
-    });
-    playWhenReady();
-    return () => subscription.remove();
-  }, [player]);
-
-  const frameHeight = Math.min(maxHeight, (windowWidth - 44) * 19 / 9);
-  const frameWidth = frameHeight * 9 / 19;
-
-  return (
-    <View style={[styles.demoPhoneFrame, { height: frameHeight, width: frameWidth }]}>
-      <VideoView
-        player={player}
-        nativeControls={false}
-        contentFit="contain"
-        style={styles.demoPhoneVideo}
-        accessibilityLabel="FXSnap product demonstration video"
-      />
-      {playbackError ? (
-        <Text accessibilityRole="alert" style={[styles.demoVideoError, { color: errorColor }]}>
-          {playbackError}
-        </Text>
-      ) : null}
-    </View>
   );
 }
 
@@ -1048,14 +1020,24 @@ const styles = StyleSheet.create({
   insightDemoContent: { gap: 10, paddingTop: 10, alignItems: 'center' },
   insightDemoTitle: { fontSize: 29, lineHeight: 35, letterSpacing: -0.4, textAlign: 'center', fontFamily: 'Inter_400Regular' },
   insightDemoBody: { marginTop: -4, fontSize: 12, lineHeight: 17, textAlign: 'center', fontFamily: 'Inter_400Regular' },
-  notificationCard: { width: '100%', flexDirection: 'row', alignItems: 'flex-start', borderWidth: 1, borderRadius: 16, padding: 14, gap: 12 },
-  notificationCopy: { flex: 1, gap: 5 },
-  notificationTitle: { fontSize: 13, fontFamily: 'Inter_700Bold' },
-  notificationBody: { fontSize: 11, lineHeight: 16, fontFamily: 'Inter_400Regular' },
-  notificationActions: { flexDirection: 'row', alignItems: 'center', flexWrap: 'wrap', gap: 8, marginTop: 4 },
-  notificationButton: { alignSelf: 'flex-start', minHeight: 36, flexDirection: 'row', alignItems: 'center', justifyContent: 'center', borderRadius: 10, paddingHorizontal: 12, marginTop: 4, gap: 7 },
-  notificationSkip: { minHeight: 36, alignItems: 'center', justifyContent: 'center', paddingHorizontal: 10, marginTop: 4 },
-  notificationButtonText: { fontSize: 11, fontFamily: 'Inter_700Bold' },
+  notificationScreen: { width: '100%', maxWidth: 440, flexGrow: 1, alignSelf: 'center', alignItems: 'center', justifyContent: 'center', gap: 18, paddingVertical: 24 },
+  notificationHero: { width: 82, height: 82, borderRadius: 28, borderWidth: 1, alignItems: 'center', justifyContent: 'center' },
+  notificationHeroDot: { position: 'absolute', top: 15, right: 15, width: 11, height: 11, borderRadius: 6, borderWidth: 2 },
+  notificationScreenTitle: { fontSize: 27, lineHeight: 33, letterSpacing: -0.4, textAlign: 'center', fontFamily: 'Inter_700Bold' },
+  notificationScreenBody: { maxWidth: 340, fontSize: 15, lineHeight: 22, textAlign: 'center', fontFamily: 'Inter_400Regular' },
+  notificationPreview: { width: '100%', flexDirection: 'row', alignItems: 'flex-start', borderWidth: 1, borderRadius: 18, padding: 15, gap: 12 },
+  notificationPreviewIcon: { width: 36, height: 36, borderRadius: 12, alignItems: 'center', justifyContent: 'center' },
+  notificationPreviewCopy: { flex: 1, gap: 4 },
+  notificationPreviewMeta: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between' },
+  notificationPreviewApp: { fontSize: 10, letterSpacing: 0.7, fontFamily: 'Inter_700Bold' },
+  notificationPreviewTime: { fontSize: 10, fontFamily: 'Inter_400Regular' },
+  notificationPreviewTitle: { fontSize: 13, fontFamily: 'Inter_700Bold' },
+  notificationPreviewBody: { fontSize: 12, lineHeight: 17, fontFamily: 'Inter_400Regular' },
+  notificationPrimaryButton: { width: '100%', minHeight: 54, flexDirection: 'row', alignItems: 'center', justifyContent: 'center', borderRadius: 16, paddingHorizontal: 18, gap: 8 },
+  notificationPrimaryText: { fontSize: 15, fontFamily: 'Inter_700Bold' },
+  notificationSecondaryButton: { minHeight: 42, alignItems: 'center', justifyContent: 'center', paddingHorizontal: 18 },
+  notificationSecondaryText: { fontSize: 14, fontFamily: 'Inter_600SemiBold' },
+  notificationDisclaimer: { fontSize: 11, lineHeight: 16, textAlign: 'center', fontFamily: 'Inter_400Regular' },
   demoTitle: { marginBottom: 8, fontSize: 30, lineHeight: 36, letterSpacing: -0.35, textAlign: 'center', fontFamily: 'Inter_400Regular' },
   insightPhoneFrame: { borderWidth: 3, borderColor: '#303438', borderRadius: 34, backgroundColor: '#080A0B', padding: 4, alignSelf: 'center', overflow: 'hidden', shadowColor: '#000000', shadowOpacity: 0.25, shadowRadius: 16, shadowOffset: { width: 0, height: 8 }, elevation: 6 },
   insightPhoneScreen: { flex: 1, borderRadius: 27, backgroundColor: '#090B0A', paddingHorizontal: 10, paddingTop: 10, paddingBottom: 8, overflow: 'hidden', justifyContent: 'space-between' },
@@ -1090,9 +1072,6 @@ const styles = StyleSheet.create({
   insightReasoningTitle: { fontSize: 8, fontFamily: 'Inter_700Bold' },
   insightReasoning: { fontSize: 7, lineHeight: 10, fontFamily: 'Inter_400Regular' },
   insightTabBar: { minHeight: 23, flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', paddingHorizontal: 6, marginTop: 2 },
-  demoPhoneFrame: { borderWidth: 3, borderColor: '#303438', borderRadius: 34, backgroundColor: '#080A0B', padding: 3, alignItems: 'center', justifyContent: 'center', overflow: 'hidden', alignSelf: 'center', shadowColor: '#000000', shadowOpacity: 0.25, shadowRadius: 16, shadowOffset: { width: 0, height: 8 }, elevation: 6 },
-  demoPhoneVideo: { width: '100%', height: '100%', borderRadius: 30, overflow: 'hidden' },
-  demoVideoError: { position: 'absolute', left: 16, right: 16, bottom: 28, fontSize: 11, lineHeight: 16, textAlign: 'center', fontFamily: 'Inter_500Medium' },
   inlineError: { flexDirection: 'row', alignItems: 'center', borderRadius: 12, padding: 10, gap: 7 },
   inlineErrorText: { flex: 1, fontSize: 11, lineHeight: 16, fontFamily: 'Inter_500Medium' },
   footer: { width: '100%', maxWidth: 1040, alignSelf: 'center', paddingHorizontal: 22, paddingTop: 9 },

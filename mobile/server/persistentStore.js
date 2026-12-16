@@ -1,3 +1,4 @@
+const crypto = require('node:crypto');
 const memoryStore = new Map();
 const redisUrl = process.env.REDIS_URL || process.env.REDIS_URI || null;
 const supabaseUrl = (process.env.SUPABASE_URL || process.env.SUPABASE_PROJECT_URL || '').replace(/\/$/, '');
@@ -6,6 +7,8 @@ const supabaseTable = process.env.SUPABASE_KV_TABLE || 'fxsnap_kv';
 const supabaseEnabled = Boolean(supabaseUrl && supabaseServiceKey);
 const redisClient = redisUrl && !supabaseEnabled ? require('redis').createClient({ url: redisUrl }) : null;
 let redisConnecting = null;
+const SESSION_REVOCATION_TTL_SECONDS = 30 * 24 * 60 * 60;
+const DEVICE_SESSION_REVOCATION_TTL_SECONDS = 31 * 24 * 60 * 60;
 if (redisClient) redisClient.on('error', (error) => console.error('[Redis] Connection error:', error.message));
 
 function supabaseHeaders(prefer) {
@@ -25,6 +28,25 @@ async function supabaseRpc(name, body) {
   });
   if (!response.ok) throw new Error(`Supabase RPC ${name} failed with ${response.status}.`);
   return response.json();
+}
+
+function revokedSessionKey(token) {
+  const tokenHash = crypto.createHash('sha256').update(token).digest('hex');
+  return `fxsnap:revoked-session:${tokenHash}`;
+}
+
+async function revokeAuthToken(token) {
+  await setJson(revokedSessionKey(token), true, SESSION_REVOCATION_TTL_SECONDS);
+}
+
+async function revokeDeviceSessions(deviceId, revokedAt = Date.now()) {
+  await setJson(`fxsnap:revoked-device-sessions:${deviceId}`, revokedAt, DEVICE_SESSION_REVOCATION_TTL_SECONDS);
+}
+
+async function isAuthTokenRevoked(token, deviceId, issuedAt) {
+  if ((await getJson(revokedSessionKey(token))) === true) return true;
+  const revokedAt = await getJson(`fxsnap:revoked-device-sessions:${deviceId}`);
+  return typeof revokedAt === 'number' && issuedAt < revokedAt;
 }
 
 async function supabaseGet(key) {
@@ -154,6 +176,121 @@ async function deleteKey(key, ttlSeconds) {
   return memoryStore.delete(ttlSeconds ? getTtlKey(key, ttlSeconds) : key);
 }
 
+async function listStorageObjects(bucket, prefix) {
+  const objects = [];
+  const pageSize = 100;
+  for (let offset = 0; ; offset += pageSize) {
+    const response = await fetch(`${supabaseUrl}/storage/v1/object/list/${encodeURIComponent(bucket)}`, {
+      method: 'POST',
+      headers: supabaseHeaders(),
+      body: JSON.stringify({
+        prefix,
+        limit: pageSize,
+        offset,
+        sortBy: { column: 'name', order: 'asc' },
+      }),
+    });
+    if (!response.ok) throw new Error(`Supabase storage listing failed with ${response.status}.`);
+    const entries = await response.json();
+    if (!Array.isArray(entries)) throw new Error('Supabase storage returned an invalid object listing.');
+    for (const entry of entries) {
+      if (typeof entry.name !== 'string' || !entry.name || entry.name.includes('..')) {
+        throw new Error('Supabase storage returned an invalid object path.');
+      }
+      if (entry.id == null) {
+        objects.push(...await listStorageObjects(bucket, `${prefix}${entry.name}/`));
+      } else {
+        objects.push(`${prefix}${entry.name}`);
+      }
+    }
+    if (entries.length < pageSize) return objects;
+  }
+}
+
+async function removeStorageObjects(bucket, paths) {
+  for (let offset = 0; offset < paths.length; offset += 100) {
+    const prefixes = paths.slice(offset, offset + 100);
+    const response = await fetch(`${supabaseUrl}/storage/v1/object/${encodeURIComponent(bucket)}`, {
+      method: 'DELETE',
+      headers: supabaseHeaders(),
+      body: JSON.stringify({ prefixes }),
+    });
+    if (!response.ok) throw new Error(`Supabase storage deletion failed with ${response.status}.`);
+  }
+}
+
+async function fetchSupportConversationIds(accountId) {
+  const response = await fetch(
+    `${supabaseUrl}/rest/v1/fxsnap_support_conversations?account_id=eq.${encodeURIComponent(accountId)}&select=id`,
+    { headers: supabaseHeaders() },
+  );
+  if (!response.ok) throw new Error(`Supabase support data lookup failed with ${response.status}.`);
+  const rows = await response.json();
+  if (!Array.isArray(rows) || rows.some((row) => typeof row.id !== 'string')) {
+    throw new Error('Supabase returned invalid support conversation data.');
+  }
+  return rows.map((row) => row.id);
+}
+
+async function deleteAnonymousAccount(deviceId, accountId) {
+  if (!/^[a-zA-Z0-9_-]{16,128}$/.test(deviceId)
+    || !/^device_[a-f0-9]{32}$/.test(accountId)
+    || accountId !== `device_${crypto.createHash('sha256').update(deviceId).digest('hex').slice(0, 32)}`) {
+    throw new Error('Invalid anonymous account identity.');
+  }
+  if (!enabled) throw new Error('Durable account storage is not configured.');
+
+  if (supabaseEnabled) {
+    const pendingKey = `fxsnap:account:deletion:media:${accountId}`;
+    const existingCleanup = await getJson(pendingKey);
+    const existingCommunityPaths = Array.isArray(existingCleanup?.communityPaths)
+      ? existingCleanup.communityPaths.filter((path) => typeof path === 'string')
+      : [];
+    const existingSupportPaths = Array.isArray(existingCleanup?.supportPaths)
+      ? existingCleanup.supportPaths.filter((path) => typeof path === 'string')
+      : [];
+    const conversationIds = await fetchSupportConversationIds(accountId);
+    const [communityPaths, supportPathLists] = await Promise.all([
+      listStorageObjects('fxsnap-community-media', `${accountId}/`),
+      Promise.all(conversationIds.map((id) => listStorageObjects('fxsnap-support-media', `${id}/`))),
+    ]);
+    const cleanup = {
+      communityPaths: [...new Set([...existingCommunityPaths, ...communityPaths])],
+      supportPaths: [...new Set([...existingSupportPaths, ...supportPathLists.flat()])],
+    };
+    await setJson(pendingKey, cleanup);
+
+    let databaseDeleted = false;
+    try {
+      const result = await supabaseRpc('fxsnap_delete_anonymous_account', {
+        p_account_id: accountId,
+        p_device_id: deviceId,
+      });
+      databaseDeleted = true;
+      const returnedSupportPaths = result && typeof result === 'object'
+        && Array.isArray(result.supportAttachmentPaths)
+        ? result.supportAttachmentPaths.filter((path) => typeof path === 'string')
+        : [];
+      cleanup.supportPaths = [...new Set([...cleanup.supportPaths, ...returnedSupportPaths])];
+      await setJson(pendingKey, cleanup);
+      await removeStorageObjects('fxsnap-community-media', cleanup.communityPaths);
+      await removeStorageObjects('fxsnap-support-media', cleanup.supportPaths);
+      await deleteKey(pendingKey);
+      return true;
+    } catch (error) {
+      if (databaseDeleted && error instanceof Error) error.accountDataDeleted = true;
+      throw error;
+    }
+  }
+
+  await Promise.all([
+    deleteKey(`fxsnap:account:user:${accountId}`),
+    deleteKey(`fxsnap:account:data:${accountId}`),
+    deleteKey(`fxsnap:free-analysis:${deviceId}`),
+  ]);
+  return true;
+}
+
 async function appendJson(key, value, maxItems, ttlSeconds) {
   const additions = Array.isArray(value) ? value : [value];
   if (!Number.isInteger(maxItems) || maxItems < 1) throw new Error('appendJson requires a positive maxItems value.');
@@ -223,6 +360,10 @@ module.exports = {
   enabled: Boolean(redisUrl || supabaseEnabled),
   supabaseEnabled,
   touchAnonymousDevice,
+  deleteAnonymousAccount,
+  revokeAuthToken,
+  revokeDeviceSessions,
+  isAuthTokenRevoked,
   connect,
   increment,
   getCounter,

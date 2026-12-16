@@ -44,6 +44,8 @@ export function createTelemetryQueue({
   let flushPromise: Promise<void> | null = null;
   let flushTimer: ReturnType<typeof setTimeout> | null = null;
   let retryTimer: ReturnType<typeof setTimeout> | null = null;
+  let activeController: AbortController | null = null;
+  let clearing = false;
   let failureCount = 0;
 
   const ensureLoaded = async () => {
@@ -103,10 +105,12 @@ export function createTelemetryQueue({
     const task = (async () => {
       try {
         await persistQueue();
+        if (clearing) return;
         const batch = pending.slice(0, maxBatchSize);
         if (!batch.length) return;
 
         const controller = new AbortController();
+        activeController = controller;
         let timeout: ReturnType<typeof setTimeout> | null = null;
         const timedOut = new Promise<never>((_, reject) => {
           timeout = setTimeout(() => {
@@ -119,6 +123,7 @@ export function createTelemetryQueue({
           result = await Promise.race([sendBatch(batch, controller.signal), timedOut]);
         } finally {
           if (timeout) clearTimeout(timeout);
+          if (activeController === controller) activeController = null;
         }
         if (!result.ok) throw new Error(`Telemetry batch was rejected with status ${result.status ?? 'unknown'}.`);
 
@@ -132,6 +137,7 @@ export function createTelemetryQueue({
         await persistQueue();
         if (pending.length) scheduleFlush(flushDelayMs, false);
       } catch (error) {
+        if (clearing) return;
         failureCount += 1;
         const delay = Math.min(retryBaseMs * (2 ** (failureCount - 1)), retryMaxMs);
         onError('Event batch was not acknowledged; it remains in the outbox.', error);
@@ -147,6 +153,7 @@ export function createTelemetryQueue({
   };
 
   const track = (name: string, properties: Record<string, string | number | boolean> = {}) => {
+    if (clearing) return null;
     const event: TelemetryEvent = {
       id: createEventId(),
       name,
@@ -169,10 +176,28 @@ export function createTelemetryQueue({
     void flush().catch(() => undefined);
   };
 
+  const clear = async () => {
+    clearing = true;
+    if (flushTimer) clearTimeout(flushTimer);
+    if (retryTimer) clearTimeout(retryTimer);
+    flushTimer = null;
+    retryTimer = null;
+    activeController?.abort();
+    try {
+      if (flushPromise) await flushPromise;
+      await ensureLoaded();
+      pending = [];
+      await persistQueue();
+    } finally {
+      clearing = false;
+    }
+  };
+
   return {
     track,
     flush,
     flushOnBackground,
+    clear,
     async getPendingEvents() {
       await persistQueue();
       return [...pending];

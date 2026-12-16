@@ -19,7 +19,8 @@ function decodePayload(secret, token) {
 }
 
 function createAuth(secret, deviceId, ttlMs = 30 * 24 * 60 * 60 * 1000) {
-  return signPayload(secret, { sub: deviceId, exp: Date.now() + ttlMs });
+  const issuedAt = Date.now();
+  return signPayload(secret, { sub: deviceId, iat: issuedAt, exp: issuedAt + ttlMs });
 }
 
 function decodeAuth(secret, token) {

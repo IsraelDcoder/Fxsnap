@@ -6,12 +6,17 @@ import { addBillingListener, billingIsConfigured, configureBilling, getPremiumSt
 import { getFeatureAccessDecision, type FeatureAccessDecision, type ProtectedFeature } from '@/services/featureAccess';
 import { setHapticsEnabled } from '@/services/haptics';
 import { getServerAnalysisAccess } from '@/services/apiAuth';
+import { clearTelemetryQueue } from '@/services/telemetry';
+import { clearNotificationPreferences } from '@/services/notifications';
 import { createDailyRiskActivity, getLocalRiskDateKey, normalizeDailyRiskActivity, type DailyRiskActivity, type OpenRiskPosition } from '@/services/risk';
 import {
+  clearDeletedAccountCache,
+  deleteAnonymousAccount as deleteAnonymousAccountRequest,
   getAnonymousAccount,
   getFxsnapAccountData,
   saveFxsnapAccountData,
 } from '@/services/account';
+import { clearCommunityFeedCaches } from '@/services/communityFeedCache';
 import { subscribeToAccountDataChanges } from '@/services/accountDataEvents';
 import type { SetupAnalysisJson } from '@/services/chartDetection';
 
@@ -239,6 +244,7 @@ interface AppContextValue {
   clearPendingFeatureRoute: () => void;
   purchasePlan: (plan: BillingPlan) => Promise<boolean>;
   restorePurchases: () => Promise<boolean>;
+  deleteAccount: () => Promise<{ cleanupPending: boolean }>;
   updateSettings: (s: Partial<AppSettings>) => Promise<void>;
   saveAnalysis: (a: AnalysisResult) => void;
   deleteAnalysis: (id: string) => void;
@@ -455,6 +461,7 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
   const [pendingFeatureRoute, setPendingFeatureRoute] = useState<string | null>(null);
   const analysisAccessGrant = useRef(false);
   const accountSyncQueue = useRef<Promise<void>>(Promise.resolve());
+  const accountDeletionInProgress = useRef(false);
   const billingStatusPromise = useRef<Promise<boolean> | null>(null);
 
   useEffect(() => {
@@ -735,6 +742,76 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
     setRiskActivity(normalizeDailyRiskActivity(backup.riskActivity || null, getLocalRiskDateKey()));
   };
 
+  const deleteAccount = async (): Promise<{ cleanupPending: boolean }> => {
+    if (accountDeletionInProgress.current) throw new Error('Account deletion is already in progress.');
+    accountDeletionInProgress.current = true;
+    setCloudSyncEnabled(false);
+    let serverDeleted = false;
+    let cleanupPending = false;
+    try {
+      await accountSyncQueue.current;
+      await clearTelemetryQueue();
+      const deletionResult = await deleteAnonymousAccountRequest();
+      serverDeleted = true;
+      cleanupPending = deletionResult.cleanupPending;
+      await clearDeletedAccountCache();
+      await clearNotificationPreferences();
+      await AsyncStorage.multiRemove([
+        'settings',
+        'savedAnalyses',
+        'savedStrategies',
+        'savedBriefs',
+        RISK_ACTIVITY_KEY,
+        'fxsnap:accountProfile:v1',
+        'fxsnap:profilePhoto:v1',
+        'fxsnap:traderProfile:v1',
+        'fxsnap:learningHub:v1',
+        'fxsnap:dailyBrief:assignments:v1',
+        'fxsnap:dailyBrief:reads:v1',
+        'fxsnap:onboardingState:v6',
+        'fxsnap:onboardingState:v5',
+        'fxsnap:onboardingState:v4',
+        'fxsnap:onboardingState:v3',
+        'fxsnap:onboardingState:v2',
+        'fxsnap:telemetry:outbox',
+      ]);
+      await clearCommunityFeedCaches();
+      const emptyRiskActivity = createDailyRiskActivity(getLocalRiskDateKey());
+      await AsyncStorage.multiSet([
+        ['onboardingComplete', 'true'],
+        ['settings', JSON.stringify(defaultSettings)],
+        ['savedAnalyses', '[]'],
+        ['savedStrategies', '[]'],
+        ['savedBriefs', '[]'],
+        [RISK_ACTIVITY_KEY, JSON.stringify(emptyRiskActivity)],
+        [DATA_VERSION_KEY, String(APP_DATA_VERSION)],
+      ]);
+      setOnboardingComplete(true);
+      setSettings(defaultSettings);
+      setSavedAnalyses([]);
+      setSavedStrategies([]);
+      setSavedBriefs([]);
+      setRiskActivity(emptyRiskActivity);
+      setCurrentAnalysis(null);
+      return { cleanupPending };
+    } catch (error) {
+      if (serverDeleted) {
+        const emptyRiskActivity = createDailyRiskActivity(getLocalRiskDateKey());
+        setOnboardingComplete(true);
+        setSettings(defaultSettings);
+        setSavedAnalyses([]);
+        setSavedStrategies([]);
+        setSavedBriefs([]);
+        setRiskActivity(emptyRiskActivity);
+        setCurrentAnalysis(null);
+        throw new Error('Your server account data was deleted, but this device could not finish clearing its local copy. Restart FXSnap and contact support@fxsnapp.app if your saved data remains.');
+      }
+      accountDeletionInProgress.current = false;
+      setCloudSyncEnabled(true);
+      throw error;
+    }
+  };
+
   useEffect(() => {
     if (isLoading || Platform.OS === 'web') return;
     let active = true;
@@ -758,12 +835,16 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
   useEffect(() => {
     if (!cloudSyncEnabled || isLoading) return;
     const timeout = setTimeout(() => {
+      if (accountDeletionInProgress.current) return;
       void exportData()
         .then((backup) => {
+          if (accountDeletionInProgress.current) return;
           const data = JSON.parse(backup) as Record<string, unknown>;
           accountSyncQueue.current = accountSyncQueue.current
             .catch(() => undefined)
-            .then(() => saveFxsnapAccountData(data));
+            .then(() => accountDeletionInProgress.current
+              ? undefined
+              : saveFxsnapAccountData(data));
           return accountSyncQueue.current;
         })
         .catch((error: unknown) => {
@@ -807,6 +888,7 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
         clearPendingFeatureRoute,
         purchasePlan: buyPlan,
         restorePurchases: restore,
+        deleteAccount,
         updateSettings,
         saveAnalysis,
         deleteAnalysis,

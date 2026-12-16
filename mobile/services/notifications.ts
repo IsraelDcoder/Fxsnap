@@ -283,6 +283,10 @@ export async function unregisterPushToken() {
 }
 
 export async function clearNotificationPreferences() {
+  if (Platform.OS !== 'web') {
+    await Notifications.cancelAllScheduledNotificationsAsync();
+    await Notifications.dismissAllNotificationsAsync();
+  }
   await AsyncStorage.removeItem(NOTIFICATION_SETTINGS_KEY);
   await AsyncStorage.removeItem(PUSH_TOKEN_KEY);
   await AsyncStorage.removeItem(ONBOARDING_NOTIFICATION_PROMPT_KEY);

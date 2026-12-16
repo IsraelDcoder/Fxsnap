@@ -30,3 +30,16 @@ test('events from legacy clients without IDs remain appendable', async () => {
   await persistentStore.appendJson('test:events:legacy', second, 100, 60);
   assert.deepEqual(await persistentStore.getJson('test:events:legacy'), [first, second]);
 });
+
+test('revoked anonymous API sessions are rejected after account deletion', async () => {
+  const token = 'unit-test-session-token';
+  const deviceId = 'unit-test-device-identifier';
+  const issuedAt = Date.now();
+  assert.equal(await persistentStore.isAuthTokenRevoked(token, deviceId, issuedAt), false);
+
+  await persistentStore.revokeAuthToken(token);
+  await persistentStore.revokeDeviceSessions(deviceId, issuedAt + 1);
+
+  assert.equal(await persistentStore.isAuthTokenRevoked(token, deviceId, issuedAt), true);
+  assert.equal(await persistentStore.isAuthTokenRevoked('new-session', deviceId, issuedAt + 2), false);
+});

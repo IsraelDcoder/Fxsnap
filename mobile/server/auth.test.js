@@ -28,9 +28,16 @@ test('device profile and cloud data use an anonymous device identity without log
     setJson: persistentStore.setJson,
     supabaseEnabled: persistentStore.supabaseEnabled,
     touchAnonymousDevice: persistentStore.touchAnonymousDevice,
+    deleteAnonymousAccount: persistentStore.deleteAnonymousAccount,
+    revokeAuthToken: persistentStore.revokeAuthToken,
+    revokeDeviceSessions: persistentStore.revokeDeviceSessions,
+    isAuthTokenRevoked: persistentStore.isAuthTokenRevoked,
   };
   const records = new Map();
+  const revokedTokens = new Set();
+  const revokedDeviceSessions = new Map();
   const touchedDevices = [];
+  let mediaCleanupPending = false;
   const accountServer = http.createServer(createRequestHandler());
 
   persistentStore.enabled = true;
@@ -38,6 +45,20 @@ test('device profile and cloud data use an anonymous device identity without log
   persistentStore.setJson = async (key, value) => records.set(key, JSON.parse(JSON.stringify(value)));
   persistentStore.supabaseEnabled = true;
   persistentStore.touchAnonymousDevice = async (deviceId, accountId) => touchedDevices.push({ deviceId, accountId });
+  persistentStore.deleteAnonymousAccount = async (deviceId, accountId) => {
+    if (mediaCleanupPending) {
+      const error = new Error('Storage cleanup failed.');
+      error.accountDataDeleted = true;
+      throw error;
+    }
+    records.delete(`fxsnap:account:user:${accountId}`);
+    records.delete(`fxsnap:account:data:${accountId}`);
+  };
+  persistentStore.revokeAuthToken = async (token) => revokedTokens.add(token);
+  persistentStore.revokeDeviceSessions = async (deviceId, revokedAt = Date.now()) => revokedDeviceSessions.set(deviceId, revokedAt);
+  persistentStore.isAuthTokenRevoked = async (token, deviceId, issuedAt) => (
+    revokedTokens.has(token) || issuedAt < (revokedDeviceSessions.get(deviceId) || 0)
+  );
   global.fetch = async (url) => {
     assert.fail(`Unexpected external request: ${String(url)}`);
   };
@@ -50,7 +71,8 @@ test('device profile and cloud data use an anonymous device identity without log
     const address = accountServer.address();
     assert.ok(address && typeof address === 'object');
     const deviceId = 'test-device-identifier-1234';
-    const request = (method, pathname, body) => new Promise((resolve, reject) => {
+    const token = createAuth(serverSecret, deviceId);
+    const request = (method, pathname, body, sessionToken = token) => new Promise((resolve, reject) => {
       const serializedBody = body === undefined ? '' : JSON.stringify(body);
       const req = http.request({
         hostname: '127.0.0.1',
@@ -58,7 +80,7 @@ test('device profile and cloud data use an anonymous device identity without log
         path: pathname,
         method,
         headers: {
-          authorization: `Bearer ${createAuth(serverSecret, deviceId)}`,
+          authorization: `Bearer ${sessionToken}`,
           connection: 'close',
           ...(serializedBody ? { 'content-type': 'application/json', 'content-length': Buffer.byteLength(serializedBody) } : {}),
         },
@@ -109,6 +131,22 @@ test('device profile and cloud data use an anonymous device identity without log
     const accountId = `device_${crypto.createHash('sha256').update(deviceId).digest('hex').slice(0, 32)}`;
     assert.ok(records.has(`fxsnap:account:user:${accountId}`));
     assert.ok(records.has(`fxsnap:account:data:${accountId}`));
+
+    const deleted = await request('DELETE', '/api/account');
+    assert.equal(deleted.status, 200);
+    assert.equal(deleted.body.deleted, true);
+    assert.equal(records.has(`fxsnap:account:user:${accountId}`), false);
+    assert.equal(records.has(`fxsnap:account:data:${accountId}`), false);
+    assert.equal((await request('GET', '/api/account')).status, 401);
+    const guestProfile = await request('GET', '/api/account', undefined, createAuth(serverSecret, deviceId));
+    assert.equal(guestProfile.status, 200);
+    assert.equal(guestProfile.body.account.provider, 'anonymous');
+
+    mediaCleanupPending = true;
+    const partialDeletion = await request('DELETE', '/api/account', undefined, createAuth(serverSecret, deviceId));
+    assert.equal(partialDeletion.status, 503);
+    assert.equal(partialDeletion.body.accountDataDeleted, true);
+    assert.equal(partialDeletion.body.cleanupPending, true);
   } finally {
     if (accountServer.listening) {
       accountServer.closeAllConnections();
@@ -120,5 +158,9 @@ test('device profile and cloud data use an anonymous device identity without log
     persistentStore.setJson = previous.setJson;
     persistentStore.supabaseEnabled = previous.supabaseEnabled;
     persistentStore.touchAnonymousDevice = previous.touchAnonymousDevice;
+    persistentStore.deleteAnonymousAccount = previous.deleteAnonymousAccount;
+    persistentStore.revokeAuthToken = previous.revokeAuthToken;
+    persistentStore.revokeDeviceSessions = previous.revokeDeviceSessions;
+    persistentStore.isAuthTokenRevoked = previous.isAuthTokenRevoked;
   }
 });

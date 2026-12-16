@@ -1,5 +1,5 @@
 import AsyncStorage from '@react-native-async-storage/async-storage';
-import { API_BASE_URL, fetchWithApiAuth, getApiHeaders } from '@/services/apiAuth';
+import { API_BASE_URL, clearApiSession, fetchWithApiAuth, getApiHeaders } from '@/services/apiAuth';
 
 const ACCOUNT_PROFILE_CACHE_KEY = 'fxsnap:accountProfile:v1';
 
@@ -89,4 +89,32 @@ export async function saveFxsnapAccountData(data: FxsnapAccountData): Promise<vo
     method: 'POST',
     body: JSON.stringify({ data }),
   });
+}
+
+export async function deleteAnonymousAccount(): Promise<{ cleanupPending: boolean }> {
+  const response = await fetchWithApiAuth(`${API_BASE_URL}/api/account`, {
+    method: 'DELETE',
+    headers: await getApiHeaders(),
+  });
+  const payload: unknown = await response.json().catch(() => null);
+  if (!response.ok) {
+    if (payload && typeof payload === 'object'
+      && 'accountDataDeleted' in payload && payload.accountDataDeleted === true) {
+      return { cleanupPending: true };
+    }
+    const message = payload && typeof payload === 'object'
+      && 'error' in payload && typeof payload.error === 'string'
+      ? payload.error
+      : `Account deletion failed (${response.status}).`;
+    throw new Error(message);
+  }
+  return {
+    cleanupPending: Boolean(payload && typeof payload === 'object'
+      && 'cleanupPending' in payload && payload.cleanupPending === true),
+  };
+}
+
+export async function clearDeletedAccountCache(): Promise<void> {
+  await AsyncStorage.removeItem(ACCOUNT_PROFILE_CACHE_KEY);
+  await clearApiSession();
 }

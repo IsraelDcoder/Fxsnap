@@ -85,3 +85,10 @@ export async function removeCommunityPostFromFeedCache(accountIdentity: string, 
   }
   if (updates.length) await AsyncStorage.multiSet(updates);
 }
+
+export async function clearCommunityFeedCaches(): Promise<void> {
+  const keys = (await AsyncStorage.getAllKeys()).filter((key) => (
+    key.startsWith(`fxsnap:community-feed:${CACHE_VERSION}:`)
+  ));
+  if (keys.length) await AsyncStorage.multiRemove(keys);
+}

@@ -103,6 +103,36 @@ test('a timed-out telemetry request does not block a later flush', async () => {
   assert.deepEqual(await queue.getPendingEvents(), []);
 });
 
+test('clearing telemetry stops an in-flight batch and empties the persisted outbox', async () => {
+  const storage = createStorage();
+  let markSendStarted: () => void = () => undefined;
+  const sendStarted = new Promise<void>((resolve) => { markSendStarted = resolve; });
+  const queue = createTelemetryQueue({
+    storage,
+    flushDelayMs: 60_000,
+    sendBatch: async (_events, signal) => {
+      markSendStarted();
+      return new Promise((resolve) => {
+        signal.addEventListener('abort', () => resolve({ ok: false, status: 0 }), { once: true });
+      });
+    },
+    onError: () => undefined,
+  });
+  queue.track('delete-account');
+  const flush = queue.flush();
+  await sendStarted;
+
+  await queue.clear();
+  await flush;
+
+  assert.deepEqual(await queue.getPendingEvents(), []);
+  assert.deepEqual(JSON.parse(storage.values.get('fxsnap:telemetry:outbox') || '[]'), []);
+  const postDeletionEventId = queue.track('after-delete');
+  assert.ok(postDeletionEventId);
+  assert.equal((await queue.getPendingEvents())[0]?.id, postDeletionEventId);
+  await queue.clear();
+});
+
 test('the outbox cap rejects new events without evicting unacknowledged ones', async () => {
   const storage = createStorage();
   const errors: string[] = [];

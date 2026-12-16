@@ -51,17 +51,15 @@ Set these in the deployment secret manager, not in a committed `.env`:
 
 Use HTTPS and set `ALLOWED_ORIGIN` to the real web origin. Rotate any key previously exposed during development.
 
-## Optional Google account sign-in through Supabase
+## Account and community identity
 
-Google sign-in is optional and does not change the anonymous device identity or RevenueCat App User ID. The mobile app uses Supabase Auth's Google provider with PKCE; the backend verifies the resulting access token against Supabase Auth before linking the verified Google identity to the existing FXSnap account.
+The mobile app has no registration, password, Google sign-in, or Supabase Auth user-creation flow. It creates a random installation ID and uses a signed API session to identify a pseudonymous device profile (`device_` plus a SHA-256-derived ID). The server creates and syncs that profile and a cloud backup automatically; users can use the app without joining Community.
 
-1. In Supabase, enable Google under **Authentication → Sign In / Providers**. In Google Cloud Console, create a **Web application** OAuth client for Supabase's hosted OAuth flow. Copy the exact Supabase Auth callback shown on the Supabase provider page (`https://<project-ref>.supabase.co/auth/v1/callback`) into Google's **Authorized redirect URIs**. The Google OAuth client ID and secret belong in Supabase provider settings, not in the mobile app.
-2. In Supabase **Authentication → URL Configuration**, set the Site URL to `https://fxsnap.vercel.app` and add `mobile://auth/callback` to Additional Redirect URLs. The app's existing Expo scheme is `mobile`; the native browser flow returns to this URI and exchanges its PKCE code in-app. There is no website `/auth/callback` route.
-3. Set `EXPO_PUBLIC_SUPABASE_URL` and either `EXPO_PUBLIC_SUPABASE_ANON_KEY` or `EXPO_PUBLIC_SUPABASE_PUBLISHABLE_KEY` in the app build environment. The URL is the Supabase project URL (not the Vercel app URL). These public keys are intended for client use; never place a service-role/secret key in any `EXPO_PUBLIC_*` variable.
-4. Set server-only `SUPABASE_URL` and `SUPABASE_SERVICE_ROLE_KEY` for Supabase Auth token verification and account deletion. These same server settings are used by the existing Supabase durable storage. Also configure `FXSNAP_AUTH_SECRET` and durable storage. Do not put a service-role key or other server credential in an `EXPO_PUBLIC_*` variable.
-5. Build and test on iOS and Android with the production app identifiers. Use an Expo development build for local OAuth testing so the existing `mobile://` scheme is registered; do not add an invented Expo Go redirect to production's allowed URLs.
+Joining Community requires choosing a username. That creates a persistent Community profile and associates posts, reactions, follows, and other Community records with the same pseudonymous device account. Supabase Auth is used for staff/admin tools and Supabase Realtime configuration, not to register app users.
 
-After sign-in, FXSnap saves and restores the app backup (settings, saved analyses, strategies, briefs, and current risk activity), notification preferences, daily-brief progress, and a compressed profile photo to the authenticated account. Account data is limited to 5 MB per backup. Device identity, RevenueCat identity and entitlements, and device push tokens are not synced or changed. Chart analysis and AI strategy generation require an active Premium subscription. Account deletion removes the cloud backup; sign-out does not.
+The in-app **Profile → Delete account** action permanently removes the Community profile and associated user-generated data, cloud app backup, device push registration, and server-side telemetry associated with the installation. It also clears the local profile, app backup, cached Community data, notification preferences, telemetry queue, and current API session. Deletion does not cancel an Apple subscription. The installation ID and RevenueCat identity are retained so the user can continue in guest mode and restore purchases; the next use may create a new empty device profile. Before release, apply `server/account-deletion.sql` after the Community and storage migrations, deploy the updated backend, and verify deletion end-to-end.
+
+See `APP_REVIEW_COMPLIANCE.md` for the verified identity/data flow and a draft App Review response.
 
 ## Sentry
 

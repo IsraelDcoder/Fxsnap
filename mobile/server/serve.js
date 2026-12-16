@@ -37,6 +37,7 @@ const { createEventSpacesApi } = require('./eventSpacesApi');
 const { createSupportInboxApi } = require('./supportInboxApi');
 const {
   createAuth,
+  decodeAuth,
   verifyAuth,
 } = require('./auth');
 const { getStaffAdminActor, getStaffAdminIds } = require('./staffAuth');
@@ -342,6 +343,32 @@ async function handleAccountData(req, res) {
     await persistentStore.setJson(accountStorageKey(account.userId), { ...account, displayName: displayName.slice(0, 40) });
   }
   return sendJson(res, 200, { updatedAt: saved.updatedAt });
+}
+
+async function handleAccountDeletion(req, res) {
+  const deviceId = requireAuth(req, res);
+  if (!deviceId) return;
+  const authorization = String(req.headers.authorization || '');
+  const token = authorization.replace(/^Bearer\s+/i, '');
+  if (!persistentStore.enabled) {
+    return sendJson(res, 503, { error: 'Account deletion is temporarily unavailable. Please try again later.' });
+  }
+  try {
+    await persistentStore.revokeAuthToken(token);
+    await persistentStore.revokeDeviceSessions(deviceId);
+    await persistentStore.deleteAnonymousAccount(deviceId, accountUserIdForDevice(deviceId));
+    return sendJson(res, 200, { deleted: true });
+  } catch (error) {
+    console.error('[Account] Anonymous account deletion failed.', error?.name || 'Unknown error');
+    if (error?.accountDataDeleted === true) {
+      return sendJson(res, 503, {
+        accountDataDeleted: true,
+        cleanupPending: true,
+        error: 'Your profile and account data were deleted, but some uploaded files could not be removed. Contact support@fxsnapp.app.',
+      });
+    }
+    return sendJson(res, 500, { error: 'Your account data could not be fully deleted. Please try again or contact support@fxsnapp.app.' });
+  }
 }
 
 async function generateStrategy(req, res) {
@@ -860,7 +887,7 @@ function createRequestHandler() {
     saveCommunityUsername,
     requirePremiumSubscription: (deviceId, res) => requirePremiumSubscription(deviceId, res),
   });
-  return (req, res) => {
+  const dispatch = (req, res) => {
     const url = new URL(req.url || '/', `http://${req.headers.host}`);
     let pathname = url.pathname;
 
@@ -920,6 +947,9 @@ function createRequestHandler() {
         console.error('[Account] Device profile lookup failed.', error?.name || 'Unknown error');
         return sendJson(res, 500, { error: 'Unable to load this device profile.' });
       });
+    }
+    if (pathname === '/api/account' && req.method === 'DELETE') {
+      return handleAccountDeletion(req, res);
     }
 
     if (pathname.startsWith('/api/events/spaces') || pathname.startsWith('/api/admin/event-spaces')) {
@@ -1170,6 +1200,24 @@ function createRequestHandler() {
     }
 
     serveStaticFile(pathname, res);
+  };
+
+  return (req, res) => {
+    const token = String(req.headers.authorization || '').replace(/^Bearer\s+/i, '');
+    const decoded = decodeAuth(AUTH_SECRET, token);
+    if (!decoded) return dispatch(req, res);
+    const issuedAt = typeof decoded.iat === 'number'
+      ? decoded.iat
+      : decoded.exp - 30 * 24 * 60 * 60 * 1000;
+    return persistentStore.isAuthTokenRevoked(token, decoded.sub, issuedAt)
+      .then((revoked) => {
+        if (revoked) return sendJson(res, 401, { error: 'This API session has been revoked. Start a new session and try again.' });
+        return dispatch(req, res);
+      })
+      .catch((error) => {
+        console.error('[Auth] Could not verify API session status.', error?.name || 'Unknown error');
+        return sendJson(res, 503, { error: 'API session verification is temporarily unavailable.' });
+      });
   };
 }
 

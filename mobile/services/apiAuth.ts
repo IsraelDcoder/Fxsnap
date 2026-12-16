@@ -124,6 +124,14 @@ export async function getApiHeaders(): Promise<Record<string, string>> {
   return { 'content-type': 'application/json', authorization: `Bearer ${token}` };
 }
 
+export async function clearApiSession(): Promise<void> {
+  await AsyncStorage.multiRemove([
+    SESSION_TOKEN_KEY,
+    SESSION_TOKEN_VERSION_KEY,
+    SESSION_API_URL_KEY,
+  ]);
+}
+
 export async function getServerPremiumStatus(): Promise<boolean | null> {
   try {
     const response = await fetchWithApiAuth(`${API_URL}/api/entitlement`, { headers: await getApiHeaders() });

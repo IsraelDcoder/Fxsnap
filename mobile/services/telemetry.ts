@@ -25,6 +25,10 @@ export async function flushTelemetryEvents(): Promise<void> {
   return telemetry.flush();
 }
 
+export async function clearTelemetryQueue(): Promise<void> {
+  return telemetry.clear();
+}
+
 AppState.addEventListener('change', (state) => {
   if (state === 'background' || state === 'inactive') telemetry.flushOnBackground();
 });

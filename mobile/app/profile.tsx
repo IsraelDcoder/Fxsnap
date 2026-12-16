@@ -79,7 +79,7 @@ function splitInstruments(value: string) {
 export default function ProfileScreen() {
   const colors = useColors();
   const insets = useSafeAreaInsets();
-  const { settings, updateSettings } = useApp();
+  const { settings, updateSettings, deleteAccount } = useApp();
   const [account, setAccount] = useState<FxsnapAccount | null>(null);
   const [cachedProfile, setCachedProfile] = useState<CachedFxsnapProfile | null>(null);
   const [accountLoading, setAccountLoading] = useState(Platform.OS !== 'web');
@@ -94,6 +94,7 @@ export default function ProfileScreen() {
   const [learningProgressError, setLearningProgressError] = useState('');
   const [editVisible, setEditVisible] = useState(false);
   const [saving, setSaving] = useState(false);
+  const [deletingAccount, setDeletingAccount] = useState(false);
   const [draftName, setDraftName] = useState('');
   const [draftUsername, setDraftUsername] = useState('');
   const [draftBio, setDraftBio] = useState('');
@@ -356,6 +357,45 @@ export default function ProfileScreen() {
     } catch (error) {
       Alert.alert('Unable to share profile', error instanceof Error ? error.message : 'Please try again in a moment.');
     }
+  };
+
+  const performAccountDeletion = async () => {
+    setDeletingAccount(true);
+    try {
+      const deletion = await deleteAccount();
+      setAccount(null);
+      setCachedProfile(null);
+      setCommunityCounts(null);
+      setTraderProfile(EMPTY_TRADER_PROFILE);
+      setLearningProgress(null);
+      setPhoto(null);
+      setEditVisible(false);
+      Alert.alert(
+        'Account deleted',
+        deletion.cleanupPending
+          ? 'Your FXSnap profile and account data are deleted, but some uploaded files could not be removed yet. Contact support@fxsnapp.app. Your Apple subscription is unchanged.'
+          : 'Your FXSnap profile, Community data, and cloud backup have been deleted. Your Apple subscription is unchanged; manage or cancel it in Apple Subscriptions.',
+      );
+      router.replace('/(tabs)/home');
+    } catch (error) {
+      Alert.alert(
+        'Unable to delete account',
+        error instanceof Error ? error.message : 'Please try again or contact support@fxsnapp.app.',
+      );
+    } finally {
+      setDeletingAccount(false);
+    }
+  };
+
+  const confirmAccountDeletion = () => {
+    Alert.alert(
+      'Permanently delete your account?',
+      'This deletes your anonymous FXSnap profile, Community username, posts, interactions, and cloud backup. Saved app data on this device will also be cleared. This cannot be undone. Your Apple subscription is not canceled.',
+      [
+        { text: 'Cancel', style: 'cancel' },
+        { text: 'Delete Account', style: 'destructive', onPress: () => void performAccountDeletion() },
+      ],
+    );
   };
 
   const infoMarkets = useMemo(
@@ -643,6 +683,33 @@ export default function ProfileScreen() {
           ) : null}
         </View>
         ) : null}
+        {Platform.OS !== 'web' ? (
+          <View style={[styles.card, { backgroundColor: colors.card, borderColor: colors.cardBorder }]}>
+            <View style={styles.sectionHeading}>
+              <View style={[styles.sectionIcon, { backgroundColor: `${colors.sell}18` }]}>
+                <Feather name="user-x" size={16} color={colors.sell} />
+              </View>
+              <View style={styles.sectionCopy}>
+                <Text style={[styles.sectionTitle, { color: colors.text }]}>Delete FXSnap account</Text>
+                <Text style={[styles.helperText, { color: colors.textMuted }]}>Permanently remove your profile and associated data.</Text>
+              </View>
+            </View>
+            <TouchableOpacity
+              onPress={confirmAccountDeletion}
+              disabled={deletingAccount}
+              style={[styles.deleteAccountButton, { borderColor: colors.sell, opacity: deletingAccount ? 0.65 : 1 }]}
+              accessibilityRole="button"
+              accessibilityLabel="Permanently delete your FXSnap account"
+            >
+              {deletingAccount
+                ? <ActivityIndicator size="small" color={colors.sell} />
+                : <Feather name="trash-2" size={15} color={colors.sell} />}
+              <Text style={[styles.deleteAccountButtonText, { color: colors.sell }]}>
+                {deletingAccount ? 'Deleting account…' : 'Delete Account'}
+              </Text>
+            </TouchableOpacity>
+          </View>
+        ) : null}
 
       </ScrollView>
 
@@ -920,6 +987,8 @@ const styles = StyleSheet.create({
   bio: { fontSize: 12, lineHeight: 17, fontFamily: 'Inter_400Regular' },
   secondaryAction: { minHeight: 42, borderRadius: 12, borderWidth: 1, flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 8 },
   secondaryActionText: { fontSize: 13, fontFamily: 'Inter_600SemiBold' },
+  deleteAccountButton: { minHeight: 44, flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 8, borderWidth: 1, borderRadius: 12, paddingHorizontal: 14 },
+  deleteAccountButtonText: { fontSize: 13, fontFamily: 'Inter_700Bold' },
   profileStats: { flexDirection: 'row', alignItems: 'center', justifyContent: 'center', borderTopWidth: StyleSheet.hairlineWidth, paddingTop: 10 },
   profileStat: { flex: 1, alignItems: 'center', gap: 2 },
   profileStatCount: { fontSize: 16, lineHeight: 20, fontFamily: 'Inter_700Bold' },
