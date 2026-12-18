@@ -7,6 +7,7 @@ import {
   StyleSheet,
   Text,
   View,
+  Platform,
 } from 'react-native';
 import { AnimatedTouchableOpacity as TouchableOpacity } from '@/components/AnimatedTouchableOpacity';
 import { Feather } from '@expo/vector-icons';
@@ -404,7 +405,9 @@ function RoomContent({
       <View style={[styles.backgroundAudioNote, { backgroundColor: `${colors.buy}10`, borderColor: `${colors.buy}2A` }]}>
         <Feather name="smartphone" size={15} color={colors.buy} />
         <Text style={[styles.backgroundAudioText, { color: colors.textSecondary }]}>
-          Keep listening when you switch apps. Your microphone is muted while the app is in the background.
+          {Platform.OS === 'ios'
+            ? 'Stay on this screen to keep listening. Your microphone is muted while the app is in the background.'
+            : 'Keep listening when you switch apps. Your microphone is muted while the app is in the background.'}
         </Text>
       </View>
       {backgroundMicMuted ? (

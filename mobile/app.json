@@ -22,10 +22,7 @@
       "infoPlist": {
         "NSCameraUsageDescription": "FXSnap uses the camera so you can submit a trading chart for analysis.",
         "NSPhotoLibraryUsageDescription": "FXSnap uses your photo library so you can select a trading chart for analysis.",
-        "NSMicrophoneUsageDescription": "FXSnap uses your microphone when you choose to speak in a live Events space.",
-        "UIBackgroundModes": [
-          "audio"
-        ]
+        "NSMicrophoneUsageDescription": "FXSnap uses your microphone when you choose to speak in a live Events space."
       }
     },
     "android": {
